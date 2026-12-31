@@ -1,0 +1,88 @@
+openResults("./Sim/lcvco/ISF_model_10G/maestro/results/maestro/ExplorerRun.0/1/lcvco_ISF_model_10G_1/psf")    ; update path
+selectResult('pss_fd)
+selectResult('pxf)
+
+;; --- Parameters ---
+N_harm = 10                       ; number of ISF harmonics
+out_file  = "/home/neeraj3@olab.com/isf_data.csv"
+pi = 3.14159265
+
+;; --- Step 1: Get PSS fundamental amplitude and phase ---
+VH1_complex = (harmonic (getData "/VT2" ?result "pss_fd") 1)
+VH1  = (abs VH1_complex)
+theta = (phase VH1_complex)       ; in radians
+(printf "VH1 = %g V, theta = %g rad\n" VH1 theta)
+
+;; --- Step 2: Extract PXF sidebands and compute ISF coefficients ---
+dw = 2e6                         ; set to 1 MHz offset in Hz
+
+;; ==================== FIX: EXTRACT TRUE SCALAR F0 ====================
+;; Pull the explicit PSS variable array and drop the wave container using drGetElem
+f0_wave = pv("pss" "f0" ?result "variables")
+if( f0_wave then
+    f0 = drGetElem(drGetWaveformYVec(f0_wave) 0)
+else
+    f0 = nil
+)
+
+;; If variables section is missing, extract the first X-axis element of the pss_fd wave
+if(not f0) || (f0 == 0) then
+    f0_axis = xval(v("/VT2" ?result "pss_fd"))
+    if( f0_axis then
+        f0 = drGetElem(drGetWaveformXVec(f0_axis) 1) ; index 1 skips DC (0Hz) to get fundamental
+    else
+        f0 = nil
+    end
+)
+
+;; Fallback safety check
+if( (not f0) || (f0 == 0) then 
+    f0 = 10e9                    ; Fallback safety: Change to your expected frequency (2.67 GHz)
+)
+(printf "Extracted Scalar Fundamental Frequency (f0) = %g Hz\n" f0)
+;; ======================================================================
+
+; Define your exact Tank Inductance from your schematic to calculate true C_tank
+L_tank = 0.21e-9               
+
+; Automatically calculate the precise total tank capacitance and Qmax as true scalars
+C_tank_calc = 1.0 / (L_tank * (2.0 * pi * f0) * (2.0 * pi * f0))
+Qmax = C_tank_calc * VH1
+
+(printf "Calculated C_tank = %g F, Qmax = %g C\n" C_tank_calc Qmax)
+
+out_port = outfile(out_file "w")     
+
+if(out_port then
+    fprintf(out_port "k,Gamma_k_dimensionless,theta_hk_deg\n")
+
+    ;; h0 (DC term) from sideband k_pxf = -1
+    H_m1_wave  = harmonic(getData("/I10" ?result "pxf") -1)
+    H_m1       = value(H_m1_wave dw) 
+    
+    h0_raw = (4.0 * dw * mag(H_m1) * 2.0 * pi) / VH1
+    Gamma0 = h0_raw * Qmax       ; Normalized to clean scalar
+    theta_h0_rad  = -phaseRad(H_m1)
+    
+    fprintf(out_port "0,%.6f,%g\n" Gamma0 (theta_h0_rad * 57.2958))
+    printf("Gamma0 (Normalized ISF) = %.4f | phi0 = %g deg\n" Gamma0 (theta_h0_rad * 57.2958))
+
+    ;; h_k for k = 1..N_harm from sideband k_pxf = k-1
+    for(k 1 N_harm
+        k_pxf = k - 1
+        H_k_wave = harmonic(getData("/I10" ?result "pxf") k_pxf)
+        H_k      = value(H_k_wave dw) 
+        
+        hk_raw = (4.0 * dw * mag(H_k) * 2.0 * pi) / VH1
+        Gammak = hk_raw * Qmax   ; Normalized to clean scalar
+        phi_k = -phaseRad(H_k)
+        
+        fprintf(out_port "%d,%.6f,%g\n" k Gammak (phi_k * 57.2958))
+        printf("Gamma%d (Normalized ISF) = %.4f | phi%d = %g deg\n" k Gammak k (phi_k * 57.2958) k)
+    )
+
+    close(out_port)
+    printf("\nClean Dimensionless ISF data exported successfully to: %s\n" out_file)
+else
+    printf("ERROR: Could not open output file %s for writing.\n" out_file)
+)

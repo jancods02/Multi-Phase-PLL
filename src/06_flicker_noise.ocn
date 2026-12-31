@@ -1,0 +1,12 @@
+;; flicker_noise.ocn
+;; Compute periodically modulated flicker noise current I_{1/f,rms}(t)
+;; Requires VGS/VDS waveform from PSS (exported to CSV)
+;; Method: sweep (VGS, VDS) as parametric DC + NOISE
+
+(define vgs_data (list 0.3 0.35 0.4 0.45 0.5 0.55 0.6)) ; from CSV
+(define vds_data (list 0.1 0.2 0.4 0.6 0.8 1.0 1.1)) ; update from PSS
+
+;; For each (VGS_i, VDS_i) pair, evaluate noise current at 10 kHz
+;; Uses ADE-XL parametric sweep over biasing corners
+;; Expression: value(In 10000)
+;; [where In = output of ccvs across drain]
